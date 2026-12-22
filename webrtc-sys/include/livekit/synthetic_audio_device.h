@@ -117,6 +117,8 @@ class SyntheticAudioDevice : public webrtc::AudioDeviceModule {
   int32_t SetObserver(webrtc::AudioDeviceObserver* sink) override;
 
  private:
+  void StartPump() RTC_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+
   mutable webrtc::Mutex mutex_;
   std::vector<int16_t> data_;
   std::unique_ptr<webrtc::TaskQueueBase, webrtc::TaskQueueDeleter> audio_queue_;
@@ -124,6 +126,8 @@ class SyntheticAudioDevice : public webrtc::AudioDeviceModule {
   webrtc::AudioTransport* audio_transport_;
   const webrtc::Environment& env_;
   bool playing_{false};
+  // Whether the task that pulls audio runs. It ends itself once nothing plays.
+  bool pumping_{false};
   bool initialized_{false};
 };
 }  // namespace livekit_ffi
