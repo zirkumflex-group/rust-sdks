@@ -16,6 +16,10 @@
 
 #include "livekit/video_decoder_factory.h"
 
+#include <algorithm>
+#include <memory>
+#include <utility>
+
 #include <modules/video_coding/codecs/av1/av1_svc_config.h>
 #include "api/environment/environment.h"
 #include "api/video_codecs/av1_profile.h"
@@ -67,6 +71,51 @@ bool IsInternalH264DecoderAvailable() {
   }
   return true;
 }
+
+#if defined(RTC_DAV1D_IN_INTERNAL_DECODER_FACTORY)
+// dav1d with a few threads instead of one per CPU core.
+//
+// WebRTC tells a decoder of every core, and dav1d starts that many workers with their own
+// buffers for each stream. Realtime encoders write a frame as one tile, or a few when it is
+// large, and beyond that dav1d finds nothing to do in parallel: a 4K stream decodes no faster
+// on 16 threads than on 4.
+class Dav1dWithFewThreads : public webrtc::VideoDecoder {
+ public:
+  explicit Dav1dWithFewThreads(std::unique_ptr<webrtc::VideoDecoder> decoder)
+      : decoder_(std::move(decoder)) {}
+
+  bool Configure(const Settings& settings) override {
+    constexpr int kMaxThreads = 4;
+    Settings limited = settings;
+    limited.set_number_of_cores(
+        std::min(settings.number_of_cores(), kMaxThreads));
+    return decoder_->Configure(limited);
+  }
+  int32_t Decode(const webrtc::EncodedImage& image,
+                 int64_t render_time_ms) override {
+    return decoder_->Decode(image, render_time_ms);
+  }
+  int32_t Decode(const webrtc::EncodedImage& image,
+                 bool missing_frames,
+                 int64_t render_time_ms) override {
+    return decoder_->Decode(image, missing_frames, render_time_ms);
+  }
+  int32_t RegisterDecodeCompleteCallback(
+      webrtc::DecodedImageCallback* callback) override {
+    return decoder_->RegisterDecodeCompleteCallback(callback);
+  }
+  int32_t Release() override { return decoder_->Release(); }
+  DecoderInfo GetDecoderInfo() const override {
+    return decoder_->GetDecoderInfo();
+  }
+  const char* ImplementationName() const override {
+    return decoder_->ImplementationName();
+  }
+
+ private:
+  const std::unique_ptr<webrtc::VideoDecoder> decoder_;
+};
+#endif
 }  // namespace
 
 VideoDecoderFactory::VideoDecoderFactory()
@@ -175,7 +224,8 @@ std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
 
 #if defined(RTC_DAV1D_IN_INTERNAL_DECODER_FACTORY)
   if (absl::EqualsIgnoreCase(format.name, webrtc::kAv1CodecName)) {
-    return webrtc::CreateDav1dDecoder();
+    return std::make_unique<Dav1dWithFewThreads>(
+        webrtc::CreateDav1dDecoder(env));
   }
 #endif
 
