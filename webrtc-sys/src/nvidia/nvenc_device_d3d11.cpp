@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "api/scoped_refptr.h"
 #include "api/video/i420_buffer.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/string_utils.h"
@@ -46,6 +47,13 @@ class NvEncoderD3D11 : public NvEncoder {
   ~NvEncoderD3D11() override { ReleaseTextures(); }
 
   bool Upload(VideoFrameBuffer& buffer) {
+    // A screen that doesn't change is sent again from the same buffer, and its picture is
+    // still in the texture.
+    void* const input = GetNextInputFrame()->inputPtr;
+    if (uploaded_.get() == &buffer && uploaded_to_ == input) {
+      return true;
+    }
+    uploaded_ = nullptr;
     // Keeps a converted frame alive until it is copied.
     webrtc::scoped_refptr<I420BufferInterface> i420;
     const NV12BufferInterface* nv12 = nullptr;
@@ -82,9 +90,10 @@ class NvEncoderD3D11 : public NvEncoder {
                          pitch, uv, pitch, i420->width(), i420->height());
     }
     context_->Unmap(staging_.Get(), 0);
-    context_->CopyResource(
-        static_cast<ID3D11Texture2D*>(GetNextInputFrame()->inputPtr),
-        staging_.Get());
+    context_->CopyResource(static_cast<ID3D11Texture2D*>(input),
+                           staging_.Get());
+    uploaded_ = webrtc::scoped_refptr<VideoFrameBuffer>(&buffer);
+    uploaded_to_ = input;
     return true;
   }
 
@@ -137,6 +146,7 @@ class NvEncoderD3D11 : public NvEncoder {
     UnregisterInputResources();
     textures_.clear();
     staging_.Reset();
+    uploaded_ = nullptr;
   }
 
   ComPtr<ID3D11Device> device_;
@@ -144,6 +154,10 @@ class NvEncoderD3D11 : public NvEncoder {
   std::vector<ComPtr<ID3D11Texture2D>> textures_;
   ComPtr<ID3D11Texture2D> staging_;
   uint32_t texture_height_ = 0;
+  // The buffer whose picture an input texture holds, kept so that no new one takes its
+  // address, and that texture.
+  webrtc::scoped_refptr<VideoFrameBuffer> uploaded_;
+  void* uploaded_to_ = nullptr;
 };
 
 class NvencD3D11Device : public NvencDevice {
