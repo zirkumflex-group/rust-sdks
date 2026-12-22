@@ -1,13 +1,11 @@
 #ifndef WEBRTC_NVIDIA_H265_ENCODER_IMPL_H_
 #define WEBRTC_NVIDIA_H265_ENCODER_IMPL_H_
 
-#include <cuda.h>
-
 #include <memory>
 #include <vector>
 
 #include "NvEncoder/NvEncoder.h"
-#include "NvEncoder/NvEncoderCuda.h"
+#include "nvenc_device.h"
 
 #include "absl/container/inlined_vector.h"
 #include "api/environment/environment.h"
@@ -40,8 +38,7 @@ class NvidiaH265EncoderImpl : public VideoEncoder {
 
  public:
   NvidiaH265EncoderImpl(const webrtc::Environment& env,
-                        CUcontext context,
-                        CUmemorytype memory_type,
+                        std::shared_ptr<NvencDevice> device,
                         NV_ENC_BUFFER_FORMAT nv_format,
                         const SdpVideoFormat& format);
   ~NvidiaH265EncoderImpl() override;
@@ -68,10 +65,9 @@ class NvidiaH265EncoderImpl : public VideoEncoder {
   const webrtc::Environment& env_;
   EncodedImageCallback* encoded_image_callback_ = nullptr;
 
+  // Outlives the encoder below, which runs on it.
+  const std::shared_ptr<NvencDevice> device_;
   std::unique_ptr<NvEncoder> encoder_;
-  CUcontext cu_context_;
-  CUmemorytype cu_memory_type_;
-  CUarray cu_scaled_array_;
   NV_ENC_BUFFER_FORMAT nv_format_;
   NV_ENC_INITIALIZE_PARAMS nv_initialize_params_;
   NV_ENC_CONFIG nv_encode_config_;

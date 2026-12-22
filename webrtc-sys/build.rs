@@ -170,22 +170,19 @@ fn main() {
                 //.flag("/wd4068")
                 .flag("/EHsc");
 
-            // NVENC needs only the NVIDIA driver at runtime. cuda_shim stands in for the
-            // CUDA toolkit's cuda.h and loads nvcuda.dll on first use, so the build needs
-            // no toolkit and the binary still starts on machines without NVIDIA drivers.
+            // NVENC runs on a D3D11 device here and is loaded from the NVIDIA driver on first
+            // use, so the build needs no toolkit and the binary still starts on machines without
+            // NVIDIA drivers.
             if target_arch == "x86_64" {
                 builder
-                    .include("src/nvidia/cuda_shim")
                     .include("src/nvidia/NvCodec/include")
                     .include("src/nvidia/NvCodec/NvCodec")
-                    .file("src/nvidia/cuda_shim/cuda_loader.cpp")
                     .file("src/nvidia/NvCodec/NvCodec/NvEncoder/NvEncoder.cpp")
-                    .file("src/nvidia/NvCodec/NvCodec/NvEncoder/NvEncoderCuda.cpp")
                     .file("src/nvidia/h264_encoder_impl.cpp")
                     .file("src/nvidia/h265_encoder_impl.cpp")
                     .file("src/nvidia/av1_encoder_impl.cpp")
                     .file("src/nvidia/nvidia_encoder_factory.cpp")
-                    .file("src/nvidia/cuda_context.cpp")
+                    .file("src/nvidia/nvenc_device_d3d11.cpp")
                     .define("USE_NVIDIA_VIDEO_ENCODER", "1");
             }
         }
@@ -320,6 +317,7 @@ fn main() {
                         .file("src/nvidia/nvidia_decoder_factory.cpp")
                         .file("src/nvidia/nvidia_encoder_factory.cpp")
                         .file("src/nvidia/cuda_context.cpp")
+                        .file("src/nvidia/nvenc_device_cuda.cpp")
                         .flag("-Wno-deprecated-declarations")
                         .flag("-DUSE_NVIDIA_VIDEO_CODEC=1")
                         .flag("-DUSE_NVIDIA_VIDEO_ENCODER=1");

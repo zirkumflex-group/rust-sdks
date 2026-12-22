@@ -6,7 +6,6 @@
 #include <utility>
 
 #include "../av1_bitstream.h"
-#include "i420_buffer_cuda.h"
 #include "api/video/video_codec_constants.h"
 #include "common_video/libyuv/include/webrtc_libyuv.h"
 #include "modules/video_coding/include/video_codec_interface.h"
@@ -36,18 +35,15 @@ uint32_t ClampToUint32(uint64_t value) {
 
 NvidiaAV1EncoderImpl::NvidiaAV1EncoderImpl(
     const webrtc::Environment& env,
-    CUcontext context,
-    CUmemorytype memory_type,
+    std::shared_ptr<NvencDevice> device,
     NV_ENC_BUFFER_FORMAT nv_format,
     const SdpVideoFormat& format)
     : env_(env),
+      device_(std::move(device)),
       encoder_(nullptr),
-      cu_context_(context),
-      cu_memory_type_(memory_type),
-      cu_scaled_array_(nullptr),
       nv_format_(nv_format),
       format_(format) {
-  RTC_CHECK_NE(cu_memory_type_, CU_MEMORYTYPE_HOST);
+  RTC_CHECK(device_);
 }
 
 NvidiaAV1EncoderImpl::~NvidiaAV1EncoderImpl() {
@@ -137,19 +133,9 @@ int32_t NvidiaAV1EncoderImpl::InitEncode(
   configuration_.target_bps = codec_.startBitrate * 1000;
   configuration_.max_bps = codec_.maxBitrate * 1000;
 
-  const CUresult result = cuCtxSetCurrent(cu_context_);
-  if (result != CUDA_SUCCESS) {
-    ReportError();
-    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
-  }
-
   try {
-    if (cu_memory_type_ == CU_MEMORYTYPE_DEVICE) {
-      encoder_ = std::make_unique<NvEncoderCuda>(cu_context_, codec_.width,
-                                                 codec_.height, nv_format_, 0);
-    } else {
-      RTC_DCHECK_NOTREACHED();
-    }
+    encoder_ =
+        device_->CreateEncoder(codec_.width, codec_.height, nv_format_);
   } catch (const NVENCException& e) {
     RTC_LOG(LS_ERROR) << "Failed Initialize NvEncoder " << e.what();
     ReportError();
@@ -231,10 +217,6 @@ int32_t NvidiaAV1EncoderImpl::Release() {
     encoder_->DestroyEncoder();
     encoder_ = nullptr;
   }
-  if (cu_scaled_array_) {
-    cuArrayDestroy(cu_scaled_array_);
-    cu_scaled_array_ = nullptr;
-  }
   return WEBRTC_VIDEO_CODEC_OK;
 }
 
@@ -254,7 +236,7 @@ int32_t NvidiaAV1EncoderImpl::Encode(
   }
 
   // Taken as it comes: an NV12 buffer is uploaded without a conversion on the CPU, and
-  // anything else is converted where it is uploaded (see CopyFrameBufferToDeviceFrame).
+  // anything else is converted where it is uploaded (see NvencDevice::Upload).
   webrtc::scoped_refptr<VideoFrameBuffer> frame_buffer =
       input_frame.video_frame_buffer();
   if (!frame_buffer) {
@@ -287,11 +269,7 @@ int32_t NvidiaAV1EncoderImpl::Encode(
   }
 
   try {
-    const NvEncInputFrame* nv_enc_input_frame = encoder_->GetNextInputFrame();
-
-    if (cu_memory_type_ == CU_MEMORYTYPE_DEVICE &&
-        !CopyFrameBufferToDeviceFrame(cu_context_, *frame_buffer,
-                                      *nv_enc_input_frame, nv12_scratch_)) {
+    if (!device_->Upload(*encoder_, *frame_buffer)) {
       RTC_LOG(LS_ERROR) << "Failed to read a "
                         << VideoFrameBufferTypeToString(frame_buffer->type())
                         << " image. Can't encode frame.";

@@ -3,19 +3,20 @@
 #ifndef NVIDIA_VIDEO_ENCODER_FACTORY_H_
 #define NVIDIA_VIDEO_ENCODER_FACTORY_H_
 
+#include <memory>
 #include <vector>
 
 #include "api/environment/environment.h"
 #include "api/video_codecs/sdp_video_format.h"
 #include "api/video_codecs/video_encoder_factory.h"
-#include "cuda_context.h"
+#include "nvenc_device.h"
 
 namespace webrtc {
 
 class NvidiaVideoEncoderFactory : public VideoEncoderFactory {
  public:
   NvidiaVideoEncoderFactory();
-  ~NvidiaVideoEncoderFactory() override;
+  ~NvidiaVideoEncoderFactory() override = default;
 
   static bool IsSupported();
 
@@ -36,7 +37,9 @@ class NvidiaVideoEncoderFactory : public VideoEncoderFactory {
   static bool IsAv1Supported();
 
   std::vector<SdpVideoFormat> supported_formats_;
-  livekit_ffi::CudaContext* cu_context_ = nullptr;
+  // Made for the first encoder. Each encoder holds it too, so it is gone once the last of
+  // both is.
+  std::shared_ptr<NvencDevice> device_;
 };
 
 }  // namespace webrtc

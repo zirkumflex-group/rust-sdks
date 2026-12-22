@@ -10,10 +10,10 @@
 #include "absl/container/inlined_vector.h"
 #include "api/video_codecs/scalability_mode.h"
 #include "av1_encoder_impl.h"
-#include "cuda_context.h"
 #include "h264_encoder_impl.h"
 #include "h265_encoder_impl.h"
 #include "nvEncodeAPI.h"
+#include "nvenc_device.h"
 #include "rtc_base/logging.h"
 
 #if defined(_WIN32)
@@ -29,7 +29,7 @@ namespace {
 #if defined(_WIN32)
 constexpr char kNvencLibrary[] = "nvEncodeAPI64.dll";
 void* OpenNvencLibrary() {
-  // System32 only, as in cuda_loader.cpp: no current directory or PATH lookup.
+  // System32 only, as in NvEncoder.cpp: no current directory or PATH lookup.
   return LoadLibraryExW(L"nvEncodeAPI64.dll", nullptr,
                         LOAD_LIBRARY_SEARCH_SYSTEM32);
 }
@@ -148,12 +148,12 @@ bool SupportsAv1Encoding(NV_ENCODE_API_FUNCTION_LIST& fnList,
 
 NvencProbeResult ProbeNvencSupport() {
   NvencProbeResult result;
-  if (!livekit_ffi::CudaContext::IsAvailable()) {
-    RTC_LOG(LS_WARNING) << "CUDA is not available, NVENC disabled.";
+  if (!NvencDevice::IsAvailable()) {
+    RTC_LOG(LS_WARNING) << "No NVIDIA GPU is available, NVENC disabled.";
     return result;
   }
 
-  // CUDA being available does NOT imply NVENC is present. Compute-only GPUs
+  // A device being available does NOT imply NVENC is present. Compute-only GPUs
   // (H100, A100, etc.) have full CUDA support but no encode hardware.
   // Probe the NVENC library and try to open a session to be sure.
   void* hModule = OpenNvencLibrary();
@@ -171,7 +171,7 @@ NvencProbeResult ProbeNvencSupport() {
           hModule, "NvEncodeAPICreateInstance");
 
   NV_ENCODE_API_FUNCTION_LIST fnList = {NV_ENCODE_API_FUNCTION_LIST_VER};
-  CUcontext cuCtx = nullptr;
+  std::shared_ptr<NvencDevice> device;
   void* hEncoder = nullptr;
 
   do {
@@ -199,41 +199,22 @@ NvencProbeResult ProbeNvencSupport() {
       break;
     }
 
-    CUresult cuRes = cuInit(0);
-    if (cuRes != CUDA_SUCCESS) {
-      RTC_LOG(LS_WARNING) << "cuInit failed during NVENC probe.";
-      break;
-    }
-
-    CUdevice cuDevice;
-    cuRes = cuDeviceGet(&cuDevice, 0);
-    if (cuRes != CUDA_SUCCESS) {
-      RTC_LOG(LS_WARNING) << "cuDeviceGet failed during NVENC probe.";
-      break;
-    }
-
-#if CUDA_VERSION >= 13000
-    cuRes = cuCtxCreate(&cuCtx, nullptr, 0, cuDevice);
-#else
-    cuRes = cuCtxCreate(&cuCtx, 0, cuDevice);
-#endif
-    if (cuRes != CUDA_SUCCESS || !cuCtx) {
-      RTC_LOG(LS_WARNING) << "cuCtxCreate failed during NVENC probe.";
+    device = NvencDevice::Acquire();
+    if (!device) {
+      RTC_LOG(LS_WARNING) << "No GPU device for the NVENC probe.";
       break;
     }
 
     NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS sessionParams = {
         NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER};
-    sessionParams.device = cuCtx;
-    sessionParams.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
+    sessionParams.device = device->handle();
+    sessionParams.deviceType = device->type();
     sessionParams.apiVersion = NVENCAPI_VERSION;
 
     NVENCSTATUS nvStatus =
         fnList.nvEncOpenEncodeSessionEx(&sessionParams, &hEncoder);
     if (nvStatus != NV_ENC_SUCCESS || !hEncoder) {
-      char deviceName[80] = {};
-      cuDeviceGetName(deviceName, sizeof(deviceName), cuDevice);
-      RTC_LOG(LS_WARNING) << "NVENC not available on GPU \"" << deviceName
+      RTC_LOG(LS_WARNING) << "NVENC not available on GPU \"" << device->name()
                           << "\" (status=" << nvStatus
                           << "). This GPU likely lacks encode hardware.";
       break;
@@ -245,9 +226,6 @@ NvencProbeResult ProbeNvencSupport() {
 
   if (hEncoder) {
     fnList.nvEncDestroyEncoder(hEncoder);
-  }
-  if (cuCtx) {
-    cuCtxDestroy(cuCtx);
   }
   CloseNvencLibrary(hModule);
 
@@ -282,17 +260,6 @@ NvidiaVideoEncoderFactory::NvidiaVideoEncoderFactory() {
   }
 }
 
-NvidiaVideoEncoderFactory::~NvidiaVideoEncoderFactory() {
-  if (cu_context_) {
-    // This ownership model relies on WebRTC releasing encoders before their
-    // owning factory, so the factory lifetime bounds this context reference.
-    RTC_LOG(LS_INFO) << "NvidiaVideoEncoderFactory destroyed; releasing CUDA "
-                        "context.";
-    cu_context_->Shutdown();
-    cu_context_ = nullptr;
-  }
-}
-
 namespace {
 
 const NvencProbeResult& CachedNvencProbe() {
@@ -322,13 +289,12 @@ std::unique_ptr<VideoEncoder> NvidiaVideoEncoderFactory::Create(
   // Check if the requested format is supported.
   for (const auto& supported_format : supported_formats_) {
     if (format.IsSameCodec(supported_format)) {
-      if (!cu_context_) {
-        auto* ctx = livekit_ffi::CudaContext::GetInstance();
-        if (!ctx->Initialize()) {
-          RTC_LOG(LS_ERROR) << "Failed to initialize CUDA context.";
+      if (!device_) {
+        device_ = NvencDevice::Acquire();
+        if (!device_) {
+          RTC_LOG(LS_ERROR) << "No GPU device to encode on.";
           return nullptr;
         }
-        cu_context_ = ctx;
       }
 
       if (format.name == "H264") {
@@ -336,22 +302,19 @@ std::unique_ptr<VideoEncoder> NvidiaVideoEncoderFactory::Create(
         // NV12 input: a capturer that already has NV12 (GPU capture) is encoded without
         // a conversion on the CPU. I420 frames have their chroma interleaved on upload.
         return std::make_unique<NvidiaH264EncoderImpl>(
-            env, cu_context_->GetContext(), CU_MEMORYTYPE_DEVICE,
-            NV_ENC_BUFFER_FORMAT_NV12, format);
+            env, device_, NV_ENC_BUFFER_FORMAT_NV12, format);
       }
 
       if (format.name == "H265" || format.name == "HEVC") {
         RTC_LOG(LS_INFO) << "Using NVIDIA HW encoder (NVENC) for H265/HEVC";
         return std::make_unique<NvidiaH265EncoderImpl>(
-            env, cu_context_->GetContext(), CU_MEMORYTYPE_DEVICE,
-            NV_ENC_BUFFER_FORMAT_IYUV, format);
+            env, device_, NV_ENC_BUFFER_FORMAT_NV12, format);
       }
 
       if (format.name == "AV1") {
         RTC_LOG(LS_INFO) << "Using NVIDIA HW encoder (NVENC) for AV1";
         return std::make_unique<NvidiaAV1EncoderImpl>(
-            env, cu_context_->GetContext(), CU_MEMORYTYPE_DEVICE,
-            NV_ENC_BUFFER_FORMAT_NV12, format);
+            env, device_, NV_ENC_BUFFER_FORMAT_NV12, format);
       }
     }
   }

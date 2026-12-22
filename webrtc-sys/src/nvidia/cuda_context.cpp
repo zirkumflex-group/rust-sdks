@@ -3,7 +3,7 @@
 #include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
 
-#if defined(_WIN32)
+#if defined(WIN32)
 #include <windows.h>
 #else
 #include <dlfcn.h>
@@ -12,7 +12,7 @@
 #include <iostream>
 #include <mutex>
 
-#if defined(_WIN32)
+#if defined(WIN32)
 static const char CUDA_DYNAMIC_LIBRARY[] = "nvcuda.dll";
 #else
 static const char CUDA_DYNAMIC_LIBRARY[] = "libcuda.so.1";
@@ -48,11 +48,9 @@ static bool load_cuda_modules() {
   if (s_module_ptr)
     return true;
 
-#if defined(_WIN32)
+#if defined(WIN32)
   // dll delay load
-  // System32 only, as in cuda_shim/cuda_loader.cpp.
-  HMODULE module =
-      LoadLibraryEx(TEXT("nvcuda.dll"), NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  HMODULE module = LoadLibrary(TEXT("nvcuda.dll"));
   if (!module) {
     RTC_LOG(LS_INFO) << "nvcuda.dll is not found.";
     return false;
@@ -242,7 +240,7 @@ void CudaContext::Shutdown() {
     }
   }
   if (s_module_ptr) {
-#if defined(_WIN32)
+#if defined(WIN32)
     FreeLibrary((HMODULE)s_module_ptr);
 #elif defined(__linux__)
     dlclose(s_module_ptr);

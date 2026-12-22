@@ -5,7 +5,6 @@
 #include <limits>
 #include <string>
 
-#include "i420_buffer_cuda.h"
 #include "absl/strings/match.h"
 #include "absl/types/optional.h"
 #include "api/video/video_codec_constants.h"
@@ -34,18 +33,15 @@ enum H265EncoderImplEvent {
 
 NvidiaH265EncoderImpl::NvidiaH265EncoderImpl(
     const webrtc::Environment& env,
-    CUcontext context,
-    CUmemorytype memory_type,
+    std::shared_ptr<NvencDevice> device,
     NV_ENC_BUFFER_FORMAT nv_format,
     const SdpVideoFormat& format)
     : env_(env),
+      device_(std::move(device)),
       encoder_(nullptr),
-      cu_context_(context),
-      cu_memory_type_(memory_type),
-      cu_scaled_array_(nullptr),
       nv_format_(nv_format),
       format_(format) {
-  RTC_CHECK_NE(cu_memory_type_, CU_MEMORYTYPE_HOST);
+  RTC_CHECK(device_);
 }
 
 NvidiaH265EncoderImpl::~NvidiaH265EncoderImpl() {
@@ -115,18 +111,9 @@ int32_t NvidiaH265EncoderImpl::InitEncode(
   configuration_.target_bps = codec_.startBitrate * 1000;
   configuration_.max_bps = codec_.maxBitrate * 1000;
 
-  const CUresult result = cuCtxSetCurrent(cu_context_);
-  if (result != CUDA_SUCCESS) {
-    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
-  }
-
   try {
-    if (cu_memory_type_ == CU_MEMORYTYPE_DEVICE) {
-      encoder_ = std::make_unique<NvEncoderCuda>(cu_context_, codec_.width,
-                                                 codec_.height, nv_format_, 0);
-    } else {
-      RTC_DCHECK_NOTREACHED();
-    }
+    encoder_ =
+        device_->CreateEncoder(codec_.width, codec_.height, nv_format_);
   } catch (const NVENCException& e) {
     RTC_LOG(LS_ERROR) << "Failed Initialize NvEncoder " << e.what();
     return WEBRTC_VIDEO_CODEC_ERROR;
@@ -193,10 +180,6 @@ int32_t NvidiaH265EncoderImpl::Release() {
     encoder_->DestroyEncoder();
     encoder_ = nullptr;
   }
-  if (cu_scaled_array_) {
-    cuArrayDestroy(cu_scaled_array_);
-    cu_scaled_array_ = nullptr;
-  }
   return WEBRTC_VIDEO_CODEC_OK;
 }
 
@@ -215,16 +198,13 @@ int32_t NvidiaH265EncoderImpl::Encode(
     return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
   }
 
-  webrtc::scoped_refptr<I420BufferInterface> frame_buffer =
-      input_frame.video_frame_buffer()->ToI420();
+  // Taken as it comes, as for H.264 (see NvencDevice::Upload).
+  webrtc::scoped_refptr<VideoFrameBuffer> frame_buffer =
+      input_frame.video_frame_buffer();
   if (!frame_buffer) {
-    RTC_LOG(LS_ERROR) << "Failed to convert "
-                      << VideoFrameBufferTypeToString(
-                             input_frame.video_frame_buffer()->type())
-                      << " image to I420. Can't encode frame.";
+    RTC_LOG(LS_ERROR) << "Frame without a buffer. Can't encode frame.";
     return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
   }
-  RTC_CHECK(frame_buffer->type() == VideoFrameBuffer::Type::kI420);
 
   bool is_keyframe_needed = false;
   if (configuration_.key_frame_request && configuration_.sending) {
@@ -253,11 +233,11 @@ int32_t NvidiaH265EncoderImpl::Encode(
   }
 
   try {
-    const NvEncInputFrame* nv_enc_input_frame = encoder_->GetNextInputFrame();
-
-    if (cu_memory_type_ == CU_MEMORYTYPE_DEVICE) {
-      CopyI420BufferToDeviceFrame(cu_context_, *frame_buffer,
-                                  *nv_enc_input_frame);
+    if (!device_->Upload(*encoder_, *frame_buffer)) {
+      RTC_LOG(LS_ERROR) << "Failed to read a "
+                        << VideoFrameBufferTypeToString(frame_buffer->type())
+                        << " image. Can't encode frame.";
+      return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
     }
 
     NV_ENC_PIC_PARAMS pic_params = NV_ENC_PIC_PARAMS();
@@ -336,7 +316,8 @@ VideoEncoder::EncoderInfo NvidiaH265EncoderImpl::GetEncoderInfo() const {
   info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
   info.is_hardware_accelerated = true;
   info.supports_simulcast = false;
-  info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
+  info.preferred_pixel_formats = {VideoFrameBuffer::Type::kNV12,
+                                  VideoFrameBuffer::Type::kI420};
   return info;
 }
 

@@ -1,13 +1,11 @@
 #ifndef WEBRTC_NVIDIA_H264_ENCODER_IMPL_H_
 #define WEBRTC_NVIDIA_H264_ENCODER_IMPL_H_
 
-#include <cuda.h>
-
 #include <memory>
 #include <vector>
 
 #include "NvEncoder/NvEncoder.h"
-#include "NvEncoder/NvEncoderCuda.h"
+#include "nvenc_device.h"
 
 #include "absl/container/inlined_vector.h"
 #include "api/transport/rtp/dependency_descriptor.h"
@@ -42,8 +40,7 @@ class NvidiaH264EncoderImpl : public VideoEncoder {
 
  public:
   NvidiaH264EncoderImpl(const webrtc::Environment& env,
-                           CUcontext context,
-                           CUmemorytype memory_type,
+                           std::shared_ptr<NvencDevice> device,
                            NV_ENC_BUFFER_FORMAT nv_format,
                            const SdpVideoFormat& format);
   ~NvidiaH264EncoderImpl() override;
@@ -70,13 +67,10 @@ class NvidiaH264EncoderImpl : public VideoEncoder {
   const webrtc::Environment& env_;
   EncodedImageCallback* encoded_image_callback_ = nullptr;
 
+  // Outlives the encoder below, which runs on it.
+  const std::shared_ptr<NvencDevice> device_;
   std::unique_ptr<NvEncoder> encoder_;
-  CUcontext cu_context_;
-  CUmemorytype cu_memory_type_;
-  CUarray cu_scaled_array_;
   NV_ENC_BUFFER_FORMAT nv_format_;
-  // Interleaved chroma of an I420 frame on its way into an NV12 input frame.
-  std::vector<uint8_t> nv12_scratch_;
   NV_ENC_INITIALIZE_PARAMS nv_initialize_params_;
   NV_ENC_CONFIG nv_encode_config_;
   GUID nv_profile_guid_;
