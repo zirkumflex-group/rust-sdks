@@ -29,6 +29,7 @@
 #include "modules/video_coding/codecs/h264/include/h264.h"
 #include "modules/video_coding/codecs/vp8/include/vp8.h"
 #include "modules/video_coding/codecs/vp9/include/vp9.h"
+#include "modules/video_coding/include/video_error_codes.h"
 #include "rtc_base/logging.h"
 
 #if defined(RTC_DAV1D_IN_INTERNAL_DECODER_FACTORY)
@@ -116,6 +117,67 @@ class Dav1dWithFewThreads : public webrtc::VideoDecoder {
   const std::unique_ptr<webrtc::VideoDecoder> decoder_;
 };
 #endif
+
+// A decoder that can rest while nobody looks at the picture.
+//
+// Resting, it takes frames without decoding them, so the stream stays connected and asks for
+// nothing, and gives up its memory: the reference pictures of a 1440p stream alone are tens of
+// megabytes. What follows refers to frames it never saw, so once it decodes again it refuses
+// everything up to the next keyframe, which makes WebRTC ask the sender for one.
+class RestingDecoder : public webrtc::VideoDecoder {
+ public:
+  RestingDecoder(std::unique_ptr<webrtc::VideoDecoder> decoder,
+                 std::shared_ptr<const std::atomic<bool>> decoding)
+      : decoder_(std::move(decoder)), decoding_(std::move(decoding)) {}
+
+  bool Configure(const Settings& settings) override {
+    settings_ = settings;
+    rested_ = false;
+    return decoder_->Configure(settings);
+  }
+  int32_t Decode(const webrtc::EncodedImage& image,
+                 int64_t render_time_ms) override {
+    if (!decoding_->load(std::memory_order_relaxed)) {
+      if (!rested_) {
+        rested_ = true;
+        decoder_->Release();
+      }
+      return WEBRTC_VIDEO_CODEC_OK;
+    }
+    if (rested_) {
+      if (!image.IsKey())
+        return WEBRTC_VIDEO_CODEC_ERROR;
+      if (!decoder_->Configure(settings_))
+        return WEBRTC_VIDEO_CODEC_ERROR;
+      // Some decoders forget it with everything else.
+      decoder_->RegisterDecodeCompleteCallback(callback_);
+      rested_ = false;
+    }
+    return decoder_->Decode(image, render_time_ms);
+  }
+  int32_t RegisterDecodeCompleteCallback(
+      webrtc::DecodedImageCallback* callback) override {
+    callback_ = callback;
+    return decoder_->RegisterDecodeCompleteCallback(callback);
+  }
+  int32_t Release() override {
+    // Released already when it rests.
+    return rested_ ? WEBRTC_VIDEO_CODEC_OK : decoder_->Release();
+  }
+  DecoderInfo GetDecoderInfo() const override {
+    return decoder_->GetDecoderInfo();
+  }
+  const char* ImplementationName() const override {
+    return decoder_->ImplementationName();
+  }
+
+ private:
+  const std::unique_ptr<webrtc::VideoDecoder> decoder_;
+  const std::shared_ptr<const std::atomic<bool>> decoding_;
+  Settings settings_;
+  webrtc::DecodedImageCallback* callback_ = nullptr;
+  bool rested_ = false;
+};
 }  // namespace
 
 VideoDecoderFactory::VideoDecoderFactory()
@@ -184,6 +246,14 @@ VideoDecoderFactory::CodecSupport VideoDecoderFactory::QueryCodecSupport(
 }
 
 std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
+    const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) {
+  auto decoder = CreateDecoder(env, format);
+  if (!decoder)
+    return nullptr;
+  return std::make_unique<RestingDecoder>(std::move(decoder), decoding_);
+}
+
+std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::CreateDecoder(
     const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) {
   for (const auto& factory : factories_) {
     for (const auto& supported_format : factory->GetSupportedFormats()) {

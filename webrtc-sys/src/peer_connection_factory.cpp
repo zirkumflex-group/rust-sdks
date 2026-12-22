@@ -204,8 +204,10 @@ PeerConnectionFactory::PeerConnectionFactory(
       std::make_unique<livekit_ffi::VideoEncoderFactory>();
   video_encoder_factory_ = video_encoder_factory.get();
   dependencies.video_encoder_factory = std::move(video_encoder_factory);
-  dependencies.video_decoder_factory =
-      std::move(std::make_unique<livekit_ffi::VideoDecoderFactory>());
+  auto video_decoder_factory =
+      std::make_unique<livekit_ffi::VideoDecoderFactory>();
+  video_decoding_ = video_decoder_factory->decoding();
+  dependencies.video_decoder_factory = std::move(video_decoder_factory);
   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
   dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
@@ -302,6 +304,10 @@ rust::Vec<rust::String> PeerConnectionFactory::video_encoder_backend_codecs(
     codecs.push_back(codec);
   }
   return codecs;
+}
+
+void PeerConnectionFactory::set_video_decoding(bool enabled) const {
+  video_decoding_->store(enabled, std::memory_order_relaxed);
 }
 
 std::shared_ptr<AudioDeviceController> PeerConnectionFactory::audio_device() const {

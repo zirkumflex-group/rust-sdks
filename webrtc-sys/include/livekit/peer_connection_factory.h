@@ -16,6 +16,9 @@
 
 #pragma once
 
+#include <atomic>
+#include <memory>
+
 #include "api/environment/environment_factory.h"
 #include "api/peer_connection_interface.h"
 #include "api/scoped_refptr.h"
@@ -79,6 +82,11 @@ class PeerConnectionFactory {
   rust::Vec<rust::String> video_encoder_backend_codecs(
       VideoEncoderBackend backend) const;
 
+  // Whether received video is decoded, true at first. Switched off, streams stay connected but
+  // deliver no frames; switched on again, each asks its sender for a keyframe and goes on
+  // from there.
+  void set_video_decoding(bool enabled) const;
+
   std::shared_ptr<RtcRuntime> rtc_runtime() const { return rtc_runtime_; }
   std::shared_ptr<AudioDeviceController> audio_device() const;
   bool zero_playout_delay_enabled() const;
@@ -95,6 +103,7 @@ class PeerConnectionFactory {
   // Not owned: the media engine inside peer_factory_ owns it, so it lives as
   // long as peer_factory_ does.
   const VideoEncoderFactory* video_encoder_factory_ = nullptr;
+  std::shared_ptr<std::atomic<bool>> video_decoding_;
   webrtc::Environment env_;
 };
 

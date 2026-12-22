@@ -16,6 +16,10 @@
 
 #pragma once
 
+#include <atomic>
+#include <memory>
+#include <vector>
+
 #include "api/video_codecs/video_decoder.h"
 #include "api/video_codecs/video_decoder_factory.h"
 #include "absl/strings/match.h"
@@ -33,7 +37,16 @@ class VideoDecoderFactory : public webrtc::VideoDecoderFactory {
   std::unique_ptr<webrtc::VideoDecoder> Create(
       const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) override;
 
+  // Whether this factory's decoders decode what they are given, true at first. May be changed
+  // from any thread, and outlives the factory.
+  std::shared_ptr<std::atomic<bool>> decoding() const { return decoding_; }
+
  private:
+  std::unique_ptr<webrtc::VideoDecoder> CreateDecoder(
+      const webrtc::Environment& env, const webrtc::SdpVideoFormat& format);
+
+  const std::shared_ptr<std::atomic<bool>> decoding_ =
+      std::make_shared<std::atomic<bool>>(true);
   std::vector<std::unique_ptr<webrtc::VideoDecoderFactory>> factories_;
   const bool internal_h264_decoder_works_;
 };

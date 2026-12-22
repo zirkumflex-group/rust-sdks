@@ -330,6 +330,11 @@ impl PeerConnectionFactory {
         self.sys_handle.audio_device().adm_recording_enabled()
     }
 
+    /// Whether the peer connections of this factory decode the video they receive.
+    pub fn set_video_decoding(&self, enabled: bool) {
+        self.sys_handle.set_video_decoding(enabled)
+    }
+
     /// Control whether ADM playout (speakers) is enabled.
     ///
     /// When disabled (default), playout uses synthetic mode - remote audio is

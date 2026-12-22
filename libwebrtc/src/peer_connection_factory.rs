@@ -257,6 +257,12 @@ pub mod native {
         fn start_playout(&self) -> bool;
         fn playout_is_initialized(&self) -> bool;
 
+        /// Whether the peer connections of this factory decode the video they receive, true at
+        /// first. For video nobody sees: switched off, the streams stay connected but deliver
+        /// no frames and their decoders give up their memory; switched on again, each asks its
+        /// sender for a keyframe and goes on from there.
+        fn set_video_decoding(&self, enabled: bool);
+
         // Built-in audio processing (hardware AEC/AGC/NS)
         // Only available on iOS and some Android devices
         fn builtin_aec_is_available(&self) -> bool;
@@ -403,6 +409,10 @@ pub mod native {
 
         fn adm_recording_enabled(&self) -> bool {
             self.handle.adm_recording_enabled()
+        }
+
+        fn set_video_decoding(&self, enabled: bool) {
+            self.handle.set_video_decoding(enabled)
         }
 
         fn set_adm_playout_enabled(&self, enabled: bool) {
