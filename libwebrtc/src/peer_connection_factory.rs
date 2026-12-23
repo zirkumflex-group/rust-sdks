@@ -263,6 +263,10 @@ pub mod native {
         /// sender for a keyframe and goes on from there.
         fn set_video_decoding(&self, enabled: bool);
 
+        /// How long the application takes to play the audio its `NativeAudioStream`s are given,
+        /// zero at first. WebRTC counts it in when it keeps a stream's audio and video in sync.
+        fn set_playout_delay(&self, delay: std::time::Duration);
+
         // Built-in audio processing (hardware AEC/AGC/NS)
         // Only available on iOS and some Android devices
         fn builtin_aec_is_available(&self) -> bool;
@@ -413,6 +417,10 @@ pub mod native {
 
         fn set_video_decoding(&self, enabled: bool) {
             self.handle.set_video_decoding(enabled)
+        }
+
+        fn set_playout_delay(&self, delay: std::time::Duration) {
+            self.handle.set_playout_delay(delay)
         }
 
         fn set_adm_playout_enabled(&self, enabled: bool) {

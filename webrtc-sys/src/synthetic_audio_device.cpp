@@ -309,7 +309,12 @@ int32_t SyntheticAudioDevice::StereoRecording(bool* enabled) const {
 }
 
 int32_t SyntheticAudioDevice::PlayoutDelay(uint16_t* delayMS) const {
+  *delayMS = playout_delay_ms_.load(std::memory_order_relaxed);
   return 0;
+}
+
+void SyntheticAudioDevice::SetPlayoutDelay(uint16_t delay_ms) {
+  playout_delay_ms_.store(delay_ms, std::memory_order_relaxed);
 }
 
 bool SyntheticAudioDevice::BuiltInAECIsAvailable() const {

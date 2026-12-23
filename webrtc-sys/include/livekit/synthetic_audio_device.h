@@ -116,6 +116,9 @@ class SyntheticAudioDevice : public webrtc::AudioDeviceModule {
 
   int32_t SetObserver(webrtc::AudioDeviceObserver* sink) override;
 
+  // What `PlayoutDelay` reports: how long the application takes to play the audio it is given.
+  void SetPlayoutDelay(uint16_t delay_ms);
+
  private:
   void StartPump() RTC_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
@@ -129,5 +132,6 @@ class SyntheticAudioDevice : public webrtc::AudioDeviceModule {
   // Whether the task that pulls audio runs. It ends itself once nothing plays.
   bool pumping_{false};
   bool initialized_{false};
+  std::atomic<uint16_t> playout_delay_ms_{0};
 };
 }  // namespace livekit_ffi

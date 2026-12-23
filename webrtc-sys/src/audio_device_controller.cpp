@@ -254,6 +254,10 @@ void AudioDeviceController::set_adm_playout_enabled(bool enabled) const {
   adm_proxy_->set_playout_enabled(enabled);
 }
 
+void AudioDeviceController::set_synthetic_playout_delay(uint16_t delay_ms) const {
+  adm_proxy_->set_synthetic_playout_delay(delay_ms);
+}
+
 bool AudioDeviceController::adm_playout_enabled() const {
   return adm_proxy_->playout_enabled();
 }

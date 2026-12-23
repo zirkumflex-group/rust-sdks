@@ -61,6 +61,7 @@ pub mod ffi {
 
         fn set_adm_playout_enabled(self: &AudioDeviceController, enabled: bool);
         fn adm_playout_enabled(self: &AudioDeviceController) -> bool;
+        fn set_synthetic_playout_delay(self: &AudioDeviceController, delay_ms: u16);
 
         fn acquire_platform_adm(self: &AudioDeviceController) -> bool;
         fn release_platform_adm(self: &AudioDeviceController);

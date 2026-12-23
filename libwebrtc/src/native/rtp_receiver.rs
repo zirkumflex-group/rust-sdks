@@ -75,6 +75,13 @@ impl RtpReceiver {
         })?
     }
 
+    pub fn set_minimum_delay(&self, delay: Option<std::time::Duration>) {
+        self.sys_handle.set_jitter_buffer_minimum_delay(
+            delay.is_some(),
+            delay.unwrap_or_default().as_secs_f64(),
+        );
+    }
+
     pub fn parameters(&self) -> RtpParameters {
         self.sys_handle.get_parameters().into()
     }

@@ -142,6 +142,10 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   void set_playout_enabled(bool enabled);
   bool playout_enabled() const;
 
+  /// How long the application takes to play the audio synthetic mode delivers, which WebRTC
+  /// counts in when it keeps audio and video in sync. 0 at first.
+  void set_synthetic_playout_delay(uint16_t delay_ms);
+
   // ===========================================================================
   // AudioDeviceModule Interface
   // ===========================================================================

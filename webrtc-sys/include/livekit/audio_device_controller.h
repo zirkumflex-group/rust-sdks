@@ -71,6 +71,7 @@ class AudioDeviceController {
 
   // ADM playout control
   void set_adm_playout_enabled(bool enabled) const;
+  void set_synthetic_playout_delay(uint16_t delay_ms) const;
   bool adm_playout_enabled() const;
 
   // Platform ADM lifecycle management

@@ -41,6 +41,12 @@ impl RtpReceiver {
         self.handle.get_stats().await
     }
 
+    /// The least time between a frame's arrival and its delivery, up to 10 s; `None` leaves it
+    /// to WebRTC. Video waits before it is decoded, so waiting takes little memory.
+    pub fn set_minimum_delay(&self, delay: Option<std::time::Duration>) {
+        self.handle.set_minimum_delay(delay)
+    }
+
     pub fn parameters(&self) -> RtpParameters {
         self.handle.parameters()
     }

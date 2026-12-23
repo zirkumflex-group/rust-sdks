@@ -816,6 +816,15 @@ int32_t AdmProxy::StereoRecording(bool* enabled) const {
   });
 }
 
+void AdmProxy::set_synthetic_playout_delay(uint16_t delay_ms) {
+  RunOnWorker([this, delay_ms] {
+    RTC_DCHECK_RUN_ON(worker_thread_);
+    if (synthetic_adm_) {
+      synthetic_adm_->SetPlayoutDelay(delay_ms);
+    }
+  });
+}
+
 int32_t AdmProxy::PlayoutDelay(uint16_t* delayMS) const {
   return RunOnWorker([this, delayMS] {
     RTC_DCHECK_RUN_ON(worker_thread_);

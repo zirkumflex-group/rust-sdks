@@ -344,6 +344,12 @@ impl PeerConnectionFactory {
         self.sys_handle.audio_device().set_adm_playout_enabled(enabled)
     }
 
+    /// How long the application takes to play the audio it is given.
+    pub fn set_playout_delay(&self, delay: std::time::Duration) {
+        let ms = u16::try_from(delay.as_millis()).unwrap_or(u16::MAX);
+        self.sys_handle.audio_device().set_synthetic_playout_delay(ms)
+    }
+
     /// Check if ADM playout (speakers) is enabled.
     pub fn adm_playout_enabled(&self) -> bool {
         self.sys_handle.audio_device().adm_playout_enabled()
